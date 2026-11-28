@@ -94,13 +94,24 @@
             <button class="text-button" id="confirmation-back-to-signin" type="button" data-i18n="backToSignIn">Back to sign in</button>
           </section>
 
+          <section id="confirm-recovery-panel" class="form-panel" hidden>
+            <h2 data-i18n="confirmRecoveryTitle">Confirm password reset</h2>
+            <p class="form-intro" data-i18n="confirmRecoveryIntro">Verify your recovery link before choosing a new password.</p>
+            <button class="primary-button" id="confirm-recovery-submit" type="button" data-i18n="confirmRecoveryButton">Confirm password reset</button>
+            <button class="text-button" id="recovery-request-new" type="button" data-i18n="requestNewRecovery">Request a new reset link</button>
+          </section>
+
           <section id="new-password-panel" class="form-panel" hidden>
             <h2 data-i18n="newPasswordTitle">Choose a new password</h2>
             <form id="new-password-form">
               <label class="field-label" for="new-password" data-i18n="newPasswordLabel">New password</label>
               <input class="field-input" id="new-password" name="password" type="password" autocomplete="new-password" required minlength="8" />
+              <label class="field-label" for="confirm-new-password" data-i18n="confirmNewPassword">Confirm new password</label>
+              <input class="field-input" id="confirm-new-password" name="confirm_password" type="password" autocomplete="new-password" required minlength="8" />
+              <label class="field-label"><input id="toggle-recovery-password" type="checkbox" /> <span data-i18n="showPasswords">Show passwords</span></label>
               <button class="primary-button" id="new-password-submit" type="submit" data-i18n="updatePassword">Update password</button>
             </form>
+            <button class="text-button" id="recovery-cancel" type="button" data-i18n="cancelRecovery">Cancel and sign out</button>
           </section>
         </section>
 

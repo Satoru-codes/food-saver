@@ -64,7 +64,14 @@ const text = {
     confirmEmailButton: "Confirm email address",
     confirmationVerified: "Email confirmed. Your account is now ready.",
     confirmationFailed: "We couldn't verify that confirmation link. Request a new confirmation email and use the newest link.",
-    selectHousehold: "Your households"
+    selectHousehold: "Your households",
+    confirmRecoveryTitle: "Confirm password reset",
+    confirmRecoveryIntro: "Verify your recovery link before choosing a new password.",
+    confirmRecoveryButton: "Confirm password reset",
+    requestNewRecovery: "Request a new reset link",
+    confirmNewPassword: "Confirm new password",
+    showPasswords: "Show passwords",
+    cancelRecovery: "Cancel and sign out"
   },
   hi: {
     eyebrow: "घर में खाने-पीने का सामान बेहतर तरीके से संभालें",
@@ -125,7 +132,14 @@ const text = {
     confirmEmailButton: "ईमेल पते की पुष्टि करें",
     confirmationVerified: "ईमेल की पुष्टि हो गई है। आपका खाता तैयार है।",
     confirmationFailed: "इस पुष्टि लिंक से ईमेल सत्यापित नहीं हो सका। नया पुष्टि ईमेल मँगाएँ और सबसे नया लिंक खोलें।",
-    selectHousehold: "आपके परिवार"
+    selectHousehold: "आपके परिवार",
+    confirmRecoveryTitle: "पासवर्ड रीसेट की पुष्टि करें",
+    confirmRecoveryIntro: "नया पासवर्ड चुनने से पहले रीसेट लिंक सत्यापित करें।",
+    confirmRecoveryButton: "पासवर्ड रीसेट की पुष्टि करें",
+    requestNewRecovery: "नया रीसेट लिंक मँगाएँ",
+    confirmNewPassword: "नए पासवर्ड की पुष्टि करें",
+    showPasswords: "पासवर्ड दिखाएँ",
+    cancelRecovery: "रद्द करें और साइन आउट करें"
   }
 };
 
@@ -141,6 +155,40 @@ let inviteAcceptancePromise = null;
 let inviteAccepted = false;
 let pendingConfirmationTokenHash = new URL(window.location.href).searchParams.get("token_hash");
 let pendingConfirmationType = new URL(window.location.href).searchParams.get("type");
+const initialAuthUrl = new URL(window.location.href);
+const initialAuthHash = new URLSearchParams(initialAuthUrl.hash.slice(1));
+const initialAuthError = initialAuthUrl.searchParams.get("error_code") || initialAuthHash.get("error_code") ||
+  initialAuthUrl.searchParams.get("error") || initialAuthHash.get("error");
+let recoveryToken = pendingConfirmationType === "recovery" ? pendingConfirmationTokenHash : null;
+let recoveryMode = recoveryToken ? "pending" : initialAuthError ? "error" : "";
+let recoveryUserId = null;
+let resetCooldownUntil = 0;
+
+function cleanRecoveryUrl() {
+  const url = new URL(window.location.href);
+  for (const key of ["token_hash", "type", "error", "error_code", "error_description", "code"]) {
+    url.searchParams.delete(key);
+  }
+  url.hash = "";
+  window.history.replaceState({}, document.title, url.pathname + url.search);
+}
+function recoveryText(en, hi) {
+  return language === "hi" ? hi : en;
+}
+function setRecoveryMode(mode) {
+  recoveryMode = mode;
+  $("#tab-signin").disabled = Boolean(mode);
+  $("#tab-signup").disabled = Boolean(mode);
+}
+function showRecoveryError() {
+  recoveryToken = null;
+  recoveryUserId = null;
+  cleanRecoveryUrl();
+  setRecoveryMode("error");
+  showAuthPanel("confirm-recovery");
+  $("#confirm-recovery-submit").hidden = true;
+  showStatus(recoveryText("This password reset link is invalid, expired, or already used. Request a fresh link.", "यह पासवर्ड रीसेट लिंक अमान्य है, समाप्त हो गया है या इस्तेमाल हो चुका है। नया लिंक मँगाएँ।"), "error");
+}
 
 function t(key) {
   return text[language]?.[key] ?? text.en[key] ?? key;
@@ -201,6 +249,7 @@ function showAuthPanel(panel) {
   $("#reset-panel").hidden = panel !== "reset";
   $("#new-password-panel").hidden = panel !== "new-password";
   $("#confirm-email-panel").hidden = panel !== "confirm-email";
+  $("#confirm-recovery-panel").hidden = panel !== "confirm-recovery";
   $("#tab-signin").classList.toggle("active", panel === "signin");
   $("#tab-signup").classList.toggle("active", panel === "signup");
   $("#tab-signin").setAttribute("aria-selected", String(panel === "signin"));
@@ -315,6 +364,7 @@ async function loadHouseholds() {
   }
 }
 async function syncSession(session) {
+  if (recoveryMode) return;
   currentUser = session?.user ?? null;
   if (!currentUser) {
     if (pantryController) {
@@ -391,8 +441,56 @@ $("#language-select").addEventListener("change", async (event) => {
   await updateProfileLanguage(language);
 });
 
-$("#tab-signin").addEventListener("click", () => showAuthPanel("signin"));
-$("#tab-signup").addEventListener("click", () => showAuthPanel("signup"));
+$("#tab-signin").addEventListener("click", () => { if (!recoveryMode) showAuthPanel("signin"); });
+$("#tab-signup").addEventListener("click", () => { if (!recoveryMode) showAuthPanel("signup"); });
+$("#confirm-recovery-submit").addEventListener("click", async () => {
+  if (isSubmitting || recoveryMode !== "pending" || !recoveryToken) return;
+  const button = $("#confirm-recovery-submit");
+  isSubmitting = true;
+  button.disabled = true;
+  try {
+    const { data, error } = await supabase.auth.verifyOtp({ token_hash: recoveryToken, type: "recovery" });
+    if (error || !data.session?.user) throw error || new Error("Recovery session missing");
+    recoveryToken = null;
+    recoveryUserId = data.session.user.id;
+    cleanRecoveryUrl();
+    setRecoveryMode("ready");
+    showAuthPanel("new-password");
+  } catch (error) {
+    showRecoveryError();
+  } finally {
+    isSubmitting = false;
+    button.disabled = false;
+  }
+});
+$("#recovery-request-new").addEventListener("click", () => {
+  if (isSubmitting) return;
+  recoveryToken = null;
+  recoveryUserId = null;
+  cleanRecoveryUrl();
+  setRecoveryMode("");
+  showAuthPanel("reset");
+});
+$("#recovery-cancel").addEventListener("click", async () => {
+  if (isSubmitting) return;
+  isSubmitting = true;
+  try {
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+    if (error) throw error;
+    recoveryUserId = null;
+    setRecoveryMode("");
+    showAuthPanel("signin");
+  } catch (error) {
+    showStatus(friendlyError(error), "error");
+  } finally {
+    isSubmitting = false;
+  }
+});
+$("#toggle-recovery-password").addEventListener("change", (event) => {
+  const inputType = event.target.checked ? "text" : "password";
+  $("#new-password").type = inputType;
+  $("#confirm-new-password").type = inputType;
+});
 $("#confirm-email-submit").addEventListener("click", async () => {
   if (!pendingConfirmationTokenHash || pendingConfirmationType !== "email" || isSubmitting) {
     showStatus(t("confirmationFailed"), "error");
@@ -534,18 +632,28 @@ $("#reset-form").addEventListener("submit", async (event) => {
   if (isSubmitting) return;
   const form = event.currentTarget;
   const email = String(new FormData(form).get("email") || "").trim();
+  if (Date.now() < resetCooldownUntil) {
+    showStatus(recoveryText("Please wait at least 60 seconds between reset requests and use the newest email.", "रीसेट अनुरोधों के बीच कम से कम 60 सेकंड प्रतीक्षा करें और नवीनतम ईमेल इस्तेमाल करें।"), "error");
+    return;
+  }
   isSubmitting = true;
   setBusy(form, true);
   clearStatus();
 
   try {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: window.location.origin
+      redirectTo: window.location.origin + "/"
     });
     if (error) throw error;
+    resetCooldownUntil = Date.now() + 60000;
     showStatus(t("resetSent"), "success");
   } catch (error) {
-    showStatus(friendlyError(error), "error");
+    if (error?.status === 429 || /rate.limit/i.test(String(error?.message || ""))) {
+      resetCooldownUntil = Date.now() + 60000;
+      showStatus(recoveryText("Too many reset requests. Wait before trying again and use only the latest email.", "बहुत अधिक रीसेट अनुरोध। दोबारा कोशिश करने से पहले प्रतीक्षा करें और नवीनतम ईमेल इस्तेमाल करें।"), "error");
+    } else {
+      showStatus(friendlyError(error), "error");
+    }
   } finally {
     isSubmitting = false;
     setBusy(form, false);
@@ -556,13 +664,38 @@ $("#new-password-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (isSubmitting) return;
   const form = event.currentTarget;
-  const password = String(new FormData(form).get("password") || "");
+  const values = new FormData(form);
+  const password = String(values.get("password") || "");
+  const confirm = String(values.get("confirm_password") || "");
+  if (recoveryMode !== "ready" || !recoveryUserId) {
+    showRecoveryError();
+    return;
+  }
+  if (password.length < 8 || password !== confirm) {
+    showStatus(recoveryText("Use at least 8 characters and make sure both passwords match.", "कम से कम 8 अक्षर इस्तेमाल करें और दोनों पासवर्ड समान रखें।"), "error");
+    return;
+  }
   isSubmitting = true;
   setBusy(form, true);
 
   try {
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || session?.user?.id !== recoveryUserId) {
+      showRecoveryError();
+      return;
+    }
     const { error } = await supabase.auth.updateUser({ password });
     if (error) throw error;
+    const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+    form.reset();
+    $("#new-password").type = "password";
+    $("#confirm-new-password").type = "password";
+    recoveryUserId = null;
+    setRecoveryMode("");
+    if (signOutError) {
+      await syncSession(session);
+      return;
+    }
     showAuthPanel("signin");
     showStatus(t("passwordUpdated"), "success");
   } catch (error) {
@@ -620,23 +753,38 @@ if (!isSupabaseConfigured) {
   $("#connection-indicator").classList.add("ok");
 
   supabase.auth.onAuthStateChange((event, session) => {
-    if (event === "PASSWORD_RECOVERY") {
+    if (event === "PASSWORD_RECOVERY" && session?.user && !recoveryMode) {
+      recoveryUserId = session.user.id;
+      setRecoveryMode("ready");
       showAuthPanel("new-password");
       return;
     }
+    if (recoveryMode) return;
     window.setTimeout(() => {
-      void syncSession(session);
+      if (!recoveryMode) void syncSession(session);
     }, 0);
   });
 
-  if (pendingConfirmationTokenHash && pendingConfirmationType === "email") {
+  if (recoveryMode === "pending") {
+    setRecoveryMode("pending");
+    cleanRecoveryUrl();
+    showAuthPanel("confirm-recovery");
+  } else if (recoveryMode === "error") {
+    showRecoveryError();
+  } else if (pendingConfirmationTokenHash && pendingConfirmationType === "email") {
     // Do not consume the one-time token on page load. Email security scanners
     // can prefetch links; only verify after the actual user taps the button.
     showAuthPanel("confirm-email");
     showStatus(t("confirmEmailIntro"), "success");
   } else {
     const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError) showStatus(friendlyError(sessionError), "error");
-    await syncSession(sessionData?.session ?? null);
+    if (!recoveryMode) {
+      if (sessionError && (initialAuthUrl.searchParams.has("code") || initialAuthHash.has("access_token"))) {
+        showRecoveryError();
+      } else {
+        await syncSession(sessionData?.session ?? null);
+        if (!recoveryMode && sessionError) showStatus(friendlyError(sessionError), "error");
+      }
+    }
   }
 }
