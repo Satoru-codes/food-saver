@@ -4,3 +4,20 @@
 
 [build.environment]
   NODE_VERSION = "22.12.0"
+
+# Preview builds use the development VITE_* settings. Production requires
+# its own project and publishable key, even when settings span all contexts.
+[context.production]
+  command = '''
+    set -eu
+    : "${FOODSAVER_PRODUCTION_URL:?Set the production Supabase URL}"
+    : "${FOODSAVER_PRODUCTION_PUBLISHABLE_KEY:?Set the production publishable key}"
+    VITE_SUPABASE_URL=${VITE_SUPABASE_URL:-}
+    if [ "${FOODSAVER_PRODUCTION_URL%/}" = "${VITE_SUPABASE_URL%/}" ]; then
+      echo "Production and preview require separate Supabase projects." >&2
+      exit 1
+    fi
+    export VITE_SUPABASE_URL="$FOODSAVER_PRODUCTION_URL"
+    export VITE_SUPABASE_PUBLISHABLE_KEY="$FOODSAVER_PRODUCTION_PUBLISHABLE_KEY"
+    npm run build
+  '''
