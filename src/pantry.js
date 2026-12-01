@@ -169,6 +169,7 @@ export function mountPantry(config) {
   let historyOffset = 0;
   let historyHasMore = false;
   let historyLoading = false;
+  let historyRequest = 0;
   let historyMonth = (function(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");})();
   let selectedManagedMemberId = null;
   let editingItem = null;
@@ -385,7 +386,8 @@ export function mountPantry(config) {
   }
 
   async function loadHistory(reset) {
-    if (historyLoading) return;
+    if (historyLoading && !reset) return;
+    const request = ++historyRequest;
     historyLoading = true;
     if (reset) {
       historyOffset = 0;
@@ -401,18 +403,21 @@ export function mountPantry(config) {
       const result = await supabase.from("inventory_movements")
         .select("id,household_id,pantry_item_id,movement_type,quantity_delta,base_unit,actor_user_id,consumed_by_user_id,reversal_of_id,created_at,pantry_items!inventory_movements_pantry_item_id_household_id_fkey(name)")
         .eq("household_id",household.id).gte("created_at",start).lt("created_at",end)
-        .order("created_at",{ascending:false}).range(historyOffset,historyOffset+24);
+        .order("created_at",{ascending:false}).order("id",{ascending:false}).range(historyOffset,historyOffset+24);
+      if (request !== historyRequest || destroyed) return;
       if (result.error) throw result.error;
       const batch = result.data || [];
       historyMovements = reset ? batch : historyMovements.concat(batch);
       historyOffset += batch.length;
       historyHasMore = batch.length === 25;
-    } catch (error) {
-      $("#pantry-history-list").innerHTML = '<p class="inline-message error">' + escapeHtml(t("historyError")) + '</p>';
-      throw error;
-    } finally {
       historyLoading = false;
       renderHistory();
+    } catch (error) {
+      if (request !== historyRequest || destroyed) return;
+      historyLoading = false;
+      $("#history-load-more").disabled = false;
+      $("#pantry-history-list").innerHTML = '<p class="inline-message error">' + escapeHtml(t("historyError")) + '</p>';
+      throw error;
     }
   }
 
