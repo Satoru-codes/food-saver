@@ -127,6 +127,7 @@ button:disabled { opacity: .65; cursor: wait; }
 
 /* Shared household pantry */
 .workspace-view { width: 100%; padding: 12px 0 28px; }
+.household-picker { max-width: 20rem; margin-bottom: 12px; }
 .pantry-app { width: 100%; color: var(--g900); }
 .pantry-heading { display:flex; justify-content:space-between; align-items:flex-end; gap:22px; padding:22px 0 24px; }
 .pantry-heading h1 { margin:0; font:400 clamp(34px,4vw,46px)/1.12 "DM Serif Display",serif; color:var(--g900); }

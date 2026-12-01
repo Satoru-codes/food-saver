@@ -548,6 +548,7 @@ export function mountPantry(config) {
       supabase.from("inventory_movements").select("id,household_id,pantry_item_id,movement_type,quantity_delta,base_unit,consumed_by_user_id,reversal_of_id,created_at,pantry_items!inventory_movements_pantry_item_id_household_id_fkey(name)").eq("household_id",household.id).gte("created_at",monthStart).in("movement_type",["consumption","waste","reversal"]).order("created_at",{ascending:false}).limit(5000)
     ];
     const results = await Promise.all(baseQueries);
+    if (destroyed) return;
     const error = results.map(function(result) { return result.error; }).find(Boolean);
     if (error) throw error;
     categories = results[0].data || [];
@@ -561,6 +562,7 @@ export function mountPantry(config) {
     const memberIds = members.map(function(member) { return member.user_id; });
     if (memberIds.length) {
       const peopleResult = await supabase.from("profiles").select("id,display_name").in("id",memberIds);
+      if (destroyed) return;
       if (peopleResult.error) throw peopleResult.error;
       householdPeople = peopleResult.data || [];
     } else {
@@ -955,11 +957,12 @@ export function mountPantry(config) {
       destroyed = true;
       abortController.abort();
       window.clearTimeout(toast.timer);
-      container.replaceChildren();
+      container.remove();
     }
   };
 
   loadData().catch(function(error) {
+    if (destroyed) return;
     $("#pantry-items").innerHTML = '<div class="pantry-empty"><h3>' + escapeHtml(t("errorLoad")) + '</h3><p>' + escapeHtml(error.message || "") + '</p><button class="quiet-button" type="button" data-action="refresh">' + escapeHtml(t("refresh")) + '</button></div>';
   });
   return controller;

@@ -64,7 +64,7 @@ const text = {
     confirmEmailButton: "Confirm email address",
     confirmationVerified: "Email confirmed. Your account is now ready.",
     confirmationFailed: "We couldn't verify that confirmation link. Request a new confirmation email and use the newest link.",
-    selectHousehold: "Your households",
+    selectHousehold: "Switch household",
     confirmRecoveryTitle: "Confirm password reset",
     confirmRecoveryIntro: "Verify your recovery link before choosing a new password.",
     confirmRecoveryButton: "Confirm password reset",
@@ -132,7 +132,7 @@ const text = {
     confirmEmailButton: "ईमेल पते की पुष्टि करें",
     confirmationVerified: "ईमेल की पुष्टि हो गई है। आपका खाता तैयार है।",
     confirmationFailed: "इस पुष्टि लिंक से ईमेल सत्यापित नहीं हो सका। नया पुष्टि ईमेल मँगाएँ और सबसे नया लिंक खोलें।",
-    selectHousehold: "आपके परिवार",
+    selectHousehold: "परिवार बदलें",
     confirmRecoveryTitle: "पासवर्ड रीसेट की पुष्टि करें",
     confirmRecoveryIntro: "नया पासवर्ड चुनने से पहले रीसेट लिंक सत्यापित करें।",
     confirmRecoveryButton: "पासवर्ड रीसेट की पुष्टि करें",
@@ -150,6 +150,7 @@ let pantryController = null;
 let activeHouseholdId = null;
 let activeHousehold = null;
 let activeMembership = null;
+let availableHouseholds = new Map();
 let pendingInviteToken = new URL(window.location.href).searchParams.get("invite");
 let inviteAcceptancePromise = null;
 let inviteAccepted = false;
@@ -237,6 +238,7 @@ function setBusy(form, busy) {
 }
 
 function showAuthPanel(panel) {
+  availableHouseholds.clear();
   if (pantryController) {
     pantryController.destroy();
     pantryController = null;
@@ -308,15 +310,19 @@ function friendlyError(error) {
 }
 
 async function loadHouseholds() {
+  const user = currentUser;
   const { data: memberships, error: memberError } = await supabase
     .from("household_members")
     .select("household_id, role, can_manage_inventory, can_log_own_consumption, can_log_others_consumption, can_record_waste, can_view_household_analytics, can_manage_members")
-    .eq("user_id", currentUser.id);
+    .eq("user_id", user.id);
 
+  if (currentUser !== user) return;
   if (memberError) throw memberError;
 
   const ids = [...new Set((memberships || []).map((item) => item.household_id))];
   if (ids.length === 0) {
+    availableHouseholds.clear();
+    $("#household-picker").hidden = true;
     if (pantryController) {
       pantryController.destroy();
       pantryController = null;
@@ -338,39 +344,71 @@ async function loadHouseholds() {
     .in("id", ids)
     .order("id");
 
+  if (currentUser !== user) return;
   if (householdError) throw householdError;
 
-  const preferredId = localStorage.getItem("foodsaver_household_" + currentUser.id);
-  const household = households?.find((item) => item.id === preferredId) || households?.[0];
-  const membership = memberships.find((item) => item.household_id === household?.id);
-  if (!household || !membership) {
+  const membershipsById = new Map(memberships.map((membership) => [membership.household_id, membership]));
+  availableHouseholds = new Map();
+  for (const household of households || []) {
+    const membership = membershipsById.get(household.id);
+    if (membership) availableHouseholds.set(household.id, { household, membership });
+  }
+
+  const preferredId = localStorage.getItem("foodsaver_household_" + user.id);
+  const selected = availableHouseholds.get(preferredId) || availableHouseholds.values().next().value;
+  if (!selected) {
     throw new Error("Your household membership is present, but household details could not be loaded.");
   }
 
+  const select = $("#household-select");
+  select.replaceChildren(...Array.from(availableHouseholds.values(), ({ household }) => {
+    const option = document.createElement("option");
+    option.value = household.id;
+    option.textContent = household.name;
+    return option;
+  }));
+  $("#household-picker").hidden = availableHouseholds.size < 2;
   $("#auth-hero").hidden = true;
   $("#workspace-view").hidden = false;
   $("#auth-card").hidden = true;
   $("#household-card").hidden = true;
   $("#workspace-card").hidden = true;
 
+  const alreadyOpen = activeHouseholdId === selected.household.id && pantryController;
+  openHousehold(selected);
+  if (alreadyOpen) await pantryController.reload();
+}
+
+function openHousehold({ household, membership }) {
   activeHousehold = household;
   activeMembership = membership;
-  if (activeHouseholdId !== household.id || !pantryController) {
-    if (pantryController) pantryController.destroy();
-    activeHouseholdId = household.id;
-    pantryController = mountPantry({
-      supabase,
-      container: $("#pantry-root"),
-      household,
-      membership,
-      user: currentUser,
-      language,
-      onSignOut: signOut
-    });
-  } else {
-    await pantryController.reload();
-  }
+  $("#household-select").value = household.id;
+  if (activeHouseholdId !== household.id || !pantryController) mountActivePantry();
 }
+
+function mountActivePantry() {
+  if (pantryController) pantryController.destroy();
+  const container = document.createElement("div");
+  $("#pantry-root").replaceChildren(container);
+  activeHouseholdId = activeHousehold.id;
+  pantryController = mountPantry({
+    supabase,
+    container,
+    household: activeHousehold,
+    membership: activeMembership,
+    user: currentUser,
+    language,
+    onSignOut: signOut
+  });
+}
+
+$("#household-select").addEventListener("change", (event) => {
+  const selected = availableHouseholds.get(event.target.value);
+  if (!currentUser || !selected) return;
+  localStorage.setItem("foodsaver_household_" + currentUser.id, selected.household.id);
+  openHousehold(selected);
+});
+
 async function syncSession(session) {
   if (recoveryMode) return;
   currentUser = session?.user ?? null;
@@ -434,18 +472,7 @@ $("#language-select").addEventListener("change", async (event) => {
   language = event.target.value === "hi" ? "hi" : "en";
   localStorage.setItem("foodsaver_language", language);
   applyLanguage();
-  if (pantryController && activeHousehold && activeMembership) {
-    pantryController.destroy();
-    pantryController = mountPantry({
-      supabase,
-      container: $("#pantry-root"),
-      household: activeHousehold,
-      membership: activeMembership,
-      user: currentUser,
-      language,
-      onSignOut: signOut
-    });
-  }
+  if (pantryController) mountActivePantry();
   await updateProfileLanguage(language);
 });
 
