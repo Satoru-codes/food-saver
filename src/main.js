@@ -161,7 +161,8 @@ const initialAuthError = initialAuthUrl.searchParams.get("error_code") || initia
   initialAuthUrl.searchParams.get("error") || initialAuthHash.get("error");
 let recoveryToken = pendingConfirmationType === "recovery" ? pendingConfirmationTokenHash : null;
 let recoveryMode = recoveryToken ? "pending" : initialAuthError ? "error" : "";
-let recoveryUserId = null;
+let recoveryUserId = window.history.state?.foodSaverRecoveryUser || null;
+if (!recoveryMode && !pendingConfirmationType && recoveryUserId) recoveryMode = "restoring";
 let resetCooldownUntil = 0;
 
 function cleanRecoveryUrl() {
@@ -177,6 +178,10 @@ function recoveryText(en, hi) {
 }
 function setRecoveryMode(mode) {
   recoveryMode = mode;
+  const state = { ...window.history.state };
+  if (mode === "ready") state.foodSaverRecoveryUser = recoveryUserId;
+  else delete state.foodSaverRecoveryUser;
+  window.history.replaceState(state, document.title);
   $("#tab-signin").disabled = Boolean(mode);
   $("#tab-signup").disabled = Boolean(mode);
 }
@@ -270,11 +275,12 @@ async function acceptPendingInvitation() {
   if (inviteAcceptancePromise) return inviteAcceptancePromise;
 
   inviteAcceptancePromise = (async () => {
-    const { error } = await supabase.rpc("accept_household_invitation", {
+    const { data: householdId, error } = await supabase.rpc("accept_household_invitation", {
       p_token: pendingInviteToken
     });
     if (error) throw error;
 
+    localStorage.setItem("foodsaver_household_" + currentUser.id, householdId);
     inviteAccepted = true;
     const url = new URL(window.location.href);
     url.searchParams.delete("invite");
@@ -329,11 +335,13 @@ async function loadHouseholds() {
   const { data: households, error: householdError } = await supabase
     .from("households")
     .select("id, name")
-    .in("id", ids);
+    .in("id", ids)
+    .order("id");
 
   if (householdError) throw householdError;
 
-  const household = (households || [])[0];
+  const preferredId = localStorage.getItem("foodsaver_household_" + currentUser.id);
+  const household = households?.find((item) => item.id === preferredId) || households?.[0];
   const membership = memberships.find((item) => item.household_id === household?.id);
   if (!household || !membership) {
     throw new Error("Your household membership is present, but household details could not be loaded.");
@@ -715,8 +723,9 @@ $("#household-form").addEventListener("submit", async (event) => {
   setBusy(form, true);
 
   try {
-    const { error } = await supabase.rpc("create_household", { p_name: name });
+    const { data: householdId, error } = await supabase.rpc("create_household", { p_name: name });
     if (error) throw error;
+    localStorage.setItem("foodsaver_household_" + currentUser.id, householdId);
     await loadHouseholds();
   } catch (error) {
     showHouseholdStatus(friendlyError(error), "error");
@@ -759,7 +768,7 @@ if (!isSupabaseConfigured) {
       showAuthPanel("new-password");
       return;
     }
-    if (recoveryMode) return;
+    if (recoveryMode || (pendingConfirmationType === "email" && pendingConfirmationTokenHash)) return;
     window.setTimeout(() => {
       if (!recoveryMode) void syncSession(session);
     }, 0);
@@ -767,8 +776,15 @@ if (!isSupabaseConfigured) {
 
   if (recoveryMode === "pending") {
     setRecoveryMode("pending");
-    cleanRecoveryUrl();
     showAuthPanel("confirm-recovery");
+  } else if (recoveryMode === "restoring") {
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data.session || data.session.user.id !== recoveryUserId) {
+      showRecoveryError();
+    } else {
+      setRecoveryMode("ready");
+      showAuthPanel("new-password");
+    }
   } else if (recoveryMode === "error") {
     showRecoveryError();
   } else if (pendingConfirmationTokenHash && pendingConfirmationType === "email") {
